@@ -28,6 +28,17 @@ return [
     */
     'public_key' => resource_path('release-signing.pub'),
 
+    /*
+    | Secret the GitHub release workflow sends (Authorization: Bearer ...)
+    | to upload a signed package as a draft. Empty turns uploads off.
+    | Generate one with: php -r "echo bin2hex(random_bytes(32));"
+    */
+    'upload_token' => env('RELEASE_UPLOAD_TOKEN', ''),
+
+    // Largest package the upload API accepts (KB). PHP's upload_max_filesize
+    // and post_max_size must allow it too.
+    'upload_max_kb' => (int) env('RELEASE_UPLOAD_MAX_KB', 204800),
+
     // Download links handed to installs are valid this long.
     'download_minutes' => 30,
 ];

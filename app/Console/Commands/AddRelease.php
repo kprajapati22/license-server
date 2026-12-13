@@ -3,9 +3,9 @@
 namespace App\Console\Commands;
 
 use App\Models\Product;
-use App\Models\Release;
+use App\Services\ApiError;
+use App\Services\ReleaseStore;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * Publishes a release built by scripts/release.ps1 (which also writes the
@@ -29,7 +29,7 @@ class AddRelease extends Command
 
     protected $description = 'Upload a signed release package of a product';
 
-    public function handle(): int
+    public function handle(ReleaseStore $store): int
     {
         $product = Product::where('slug', strtolower((string) ($this->option('product') ?: config('license.default_product'))))->first();
         if ($product === null) {
@@ -53,30 +53,17 @@ class AddRelease extends Command
         }
 
         $sigFile = (string) ($this->option('signature') ?: $zip.'.sig');
-        $signature = is_file($sigFile) ? trim((string) file_get_contents($sigFile)) : '';
-        $sha256 = (string) hash_file('sha256', $zip);
-        $pem = $product->publicKey();
-        $raw = base64_decode($signature, true);
+        $signature = is_file($sigFile) ? (string) file_get_contents($sigFile) : '';
+        $changelog = $this->option('changelog');
+        $changelog = $changelog && is_file($changelog) ? (string) file_get_contents($changelog) : $changelog;
 
-        if ($raw === false || $raw === '' || $pem === '' || openssl_verify($product->signedMessage($version, $sha256), $raw, $pem, OPENSSL_ALGO_SHA256) !== 1) {
-            $this->error('The signature does not match this file and version. Sign it with scripts/sign-release.php.');
+        try {
+            $store->store($product, $zip, $version, $signature, $changelog, (string) $this->option('min-php'), (bool) $this->option('draft'));
+        } catch (ApiError $e) {
+            $this->error($e->getMessage().($e->error === 'bad_signature' ? ' Sign it with scripts/sign-release.php.' : ''));
 
             return self::FAILURE;
         }
-
-        $changelog = $this->option('changelog');
-        $path = 'releases/'.$product->slug.'-'.$version.'.zip';
-        Storage::disk('local')->put($path, fopen($zip, 'r'));
-
-        Release::updateOrCreate(['product_id' => $product->id, 'version' => $version], [
-            'path' => $path,
-            'size' => filesize($zip),
-            'sha256' => $sha256,
-            'signature' => $signature,
-            'changelog' => $changelog && is_file($changelog) ? mb_substr((string) file_get_contents($changelog), 0, 20000) : $changelog,
-            'min_php' => (string) $this->option('min-php'),
-            'published_at' => $this->option('draft') ? null : now(),
-        ]);
 
         $this->info("{$product->name} {$version} stored".($this->option('draft') ? ' as a draft.' : ' and offered to installs.'));
 

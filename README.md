@@ -82,6 +82,23 @@ before installing. Add `--draft` to upload first and `php artisan release:publis
 **Back up the private key.** Without it, no update can ever be signed for the
 installs that already exist. Never put it on this server or in git.
 
+### From GitHub Actions
+
+RankPilot's release workflow (`.github/workflows/release.yml` in that repo)
+uploads signed packages here by itself:
+
+```
+POST /api/v1/releases
+Authorization: Bearer <RELEASE_UPLOAD_TOKEN>
+multipart: product, version, package (zip), signature (base64), changelog, min_php
+```
+
+Set `RELEASE_UPLOAD_TOKEN` in `.env` (empty turns uploads off) and give the
+workflow the same value. The signature is checked like `release:add`; the
+upload is always a **draft** (publish it on the admin Releases page), and a
+version that is already published is refused (`409 version_exists`). Uploads
+up to `RELEASE_UPLOAD_MAX_KB` (default 200 MB), within PHP's upload limits.
+
 ## Web panel (`/admin`)
 
 A small admin area for day-to-day support, at `https://<server>/admin`. There is no sign-up page; add an admin on the server (it asks for the password, so it never ends up in the shell history; run it again to set a new password):
