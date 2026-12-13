@@ -82,6 +82,21 @@ before installing. Add `--draft` to upload first and `php artisan release:publis
 **Back up the private key.** Without it, no update can ever be signed for the
 installs that already exist. Never put it on this server or in git.
 
+## Web panel (`/admin`)
+
+A small admin area for day-to-day support, at `https://<server>/admin`. There is no sign-up page; add an admin on the server (it asks for the password, so it never ends up in the shell history; run it again to set a new password):
+
+```bash
+php artisan admin:create you@example.com
+```
+
+- **Dashboard:** live installs, licenses and the latest release per product, and recent activity.
+- **Licenses:** search by the last 4 characters of the code, the full code, the buyer's Envato name or a domain. Release a domain so the buyer can move, revoke or restore a license, keep a note.
+- **Products:** add a product, set its Envato item id (ends pre-launch) or its own signing key. The slug can't change, because installs send it.
+- **Releases:** publish a draft or withdraw a release. Uploading stays `release:add`, which checks the signature.
+
+Sign-in is limited to 5 wrong passwords per email and IP per minute. The commands below still work and do the same things.
+
 ## Support commands
 
 ```

@@ -3,6 +3,7 @@
 use App\Models\License;
 use App\Models\Product;
 use App\Models\Release;
+use App\Models\User;
 use App\Services\LicenseManager;
 use Illuminate\Support\Facades\Artisan;
 
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Artisan;
 |   php artisan license:revoke <code>         stop a license (refund, abuse); --undo to restore
 |   php artisan release:list [--product=]     uploaded releases
 |   php artisan release:publish 1.0.4 [--product=]   offer a draft release to installs
+|   php artisan admin:create you@example.com  add a web panel admin (/admin), or set a new password
 */
 
 Artisan::command('product:save {slug : Short name installs send, e.g. rankpilot-ai} {name : Display name}
@@ -122,3 +124,30 @@ Artisan::command('release:publish {version} {--product= : Product slug (default:
     $release->forceFill(['published_at' => $this->option('unpublish') ? null : now()])->save();
     $this->info($this->option('unpublish') ? "{$version} is no longer offered." : "{$version} is now offered to installs.");
 })->purpose('Offer (or withdraw) a release');
+
+Artisan::command('admin:create {email} {--name= : Display name (default: the part before @)}', function (string $email) {
+    if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        $this->error('That is not an email address.');
+
+        return 1;
+    }
+    // Asked, not passed as an option, so it never lands in the shell history.
+    $password = (string) $this->secret('Password (at least 12 characters)');
+    if (mb_strlen($password) < 12) {
+        $this->error('The password must have at least 12 characters.');
+
+        return 1;
+    }
+    if ($password !== (string) $this->secret('Same password again')) {
+        $this->error('The passwords do not match.');
+
+        return 1;
+    }
+
+    $user = User::firstOrNew(['email' => strtolower($email)]);
+    $isNew = ! $user->exists;
+    $user->name = $this->option('name') ?: ($user->name ?: strstr($email, '@', true));
+    $user->password = $password;
+    $user->save();
+    $this->info($isNew ? "Admin {$user->email} created: sign in at ".url('/admin') : "New password set for {$user->email}.");
+})->purpose('Add a web panel admin, or set a new password for one');
