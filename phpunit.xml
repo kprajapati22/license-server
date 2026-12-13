@@ -30,6 +30,5 @@
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
         <env name="ENVATO_TOKEN" value="test-envato-token"/>
-        <env name="ENVATO_ITEM_ID" value="123456"/>
     </php>
 </phpunit>

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Activation;
 use App\Models\License;
+use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -11,6 +12,7 @@ use Illuminate\Support\Str;
  * Activations: one live domain per purchase code (Envato Regular License =
  * one end product). Local/test domains and staging subdomains of the
  * licensed domain are always allowed and never block another domain.
+ * A code only works for the product it was bought for.
  */
 class LicenseManager
 {
@@ -21,9 +23,16 @@ class LicenseManager
      *
      * @throws ApiError
      */
-    public function activate(string $code, string $domain, ?string $installId, ?string $appVersion): array
+    public function activate(Product $product, string $code, string $domain, ?string $installId, ?string $appVersion): array
     {
-        $license = $this->verifiedLicense($code);
+        if ($product->isPreLaunch()) {
+            // Not on sale yet, so no code can be checked (Envato reviewers have
+            // none). A 5xx keeps the install "unverified": it installs and is
+            // checked again later, once the item id is set.
+            throw new ApiError('not_launched', 503, $product->name.' is not on sale yet; purchase codes are checked after launch.');
+        }
+
+        $license = $this->verifiedLicense($product, $code);
         $domain = DomainRules::normalize($domain);
         if (! DomainRules::valid($domain)) {
             throw new ApiError('invalid_domain', 422, 'The domain is not valid.');
@@ -68,9 +77,12 @@ class LicenseManager
      *
      * @throws ApiError
      */
-    public function authenticate(string $code, string $domain, string $token, ?string $appVersion = null): Activation
+    public function authenticate(Product $product, string $code, string $domain, string $token, ?string $appVersion = null): Activation
     {
-        $license = License::findByCode($code) ?? throw new ApiError('invalid_code', 422, 'Unknown purchase code.');
+        $license = License::findByCode($code);
+        if ($license === null || $license->product_id !== $product->id) {
+            throw new ApiError('invalid_code', 422, 'Unknown purchase code.');
+        }
         if ($license->isRevoked()) {
             throw new ApiError('revoked', 403, 'This license was revoked.');
         }
@@ -86,9 +98,9 @@ class LicenseManager
     }
 
     /** @throws ApiError */
-    public function deactivate(string $code, string $domain, string $token): void
+    public function deactivate(Product $product, string $code, string $domain, string $token): void
     {
-        $this->authenticate($code, $domain, $token)->forceFill(['deactivated_at' => now()])->save();
+        $this->authenticate($product, $code, $domain, $token)->forceFill(['deactivated_at' => now()])->save();
     }
 
     /** Frees a code for another domain (author support action). Returns how many were released. */
@@ -105,9 +117,12 @@ class LicenseManager
      *
      * @throws ApiError
      */
-    private function verifiedLicense(string $code): License
+    private function verifiedLicense(Product $product, string $code): License
     {
         $license = License::findByCode($code);
+        if ($license !== null && $license->product_id !== $product->id) {
+            throw new ApiError('invalid_code', 422, 'This purchase code is not a sale of '.$product->name.'.');
+        }
         if ($license?->isRevoked()) {
             throw new ApiError('revoked', 403, 'This license was revoked.');
         }
@@ -125,13 +140,14 @@ class LicenseManager
             throw $e;
         }
 
-        if ($sale === null) {
+        if ($sale === null || $sale['item_id'] !== $product->envato_item_id) {
             // Refunded sales disappear from Envato: stop the license too.
             $license?->forceFill(['revoked_at' => now(), 'note' => 'No longer an Envato sale (refunded?)'])->save();
-            throw new ApiError('invalid_code', 422, 'This purchase code is not a sale of RankPilot AI.');
+            throw new ApiError('invalid_code', 422, 'This purchase code is not a sale of '.$product->name.'.');
         }
 
         return License::updateOrCreate(['code_hash' => License::hashCode($code)], [
+            'product_id' => $product->id,
             'code_hint' => substr(strtolower(trim($code)), -4),
             'buyer' => $sale['buyer'] !== null ? mb_substr((string) $sale['buyer'], 0, 100) : null,
             'license_type' => $sale['license'] !== null ? mb_substr((string) $sale['license'], 0, 60) : null,

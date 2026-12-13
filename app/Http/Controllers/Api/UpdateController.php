@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Activation;
+use App\Models\Product;
 use App\Models\Release;
 use App\Services\LicenseManager;
 use Illuminate\Http\JsonResponse;
@@ -20,9 +21,10 @@ class UpdateController extends Controller
     public function latest(Request $request): JsonResponse
     {
         $data = LicenseController::credentials($request);
-        $activation = $this->licenses->authenticate($data['purchase_code'], $data['domain'], $data['token'], $data['app_version'] ?? null);
+        $product = Product::forRequest($data['product'] ?? null);
+        $activation = $this->licenses->authenticate($product, $data['purchase_code'], $data['domain'], $data['token'], $data['app_version'] ?? null);
 
-        $release = Release::newerThan((string) ($data['app_version'] ?? '0.0.0'));
+        $release = Release::newerThan($product, (string) ($data['app_version'] ?? '0.0.0'));
         if ($release === null) {
             return response()->json(['update' => null]);
         }
@@ -46,8 +48,9 @@ class UpdateController extends Controller
     public function download(Release $release, Activation $activation): StreamedResponse
     {
         abort_if($activation->deactivated_at !== null || $activation->license->isRevoked(), 403);
+        abort_unless($release->product_id === $activation->license->product_id, 403);
         abort_unless(Storage::disk('local')->exists($release->path), 404);
 
-        return Storage::disk('local')->download($release->path, 'rankpilot-ai-'.$release->version.'.zip');
+        return Storage::disk('local')->download($release->path, $release->product->slug.'-'.$release->version.'.zip');
     }
 }

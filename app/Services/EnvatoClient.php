@@ -7,13 +7,13 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Envato Market API: looks up a sale of the author's item by purchase code.
+ * Envato Market API: looks up a sale of one of the author's items by purchase code.
  * https://build.envato.com/api/#market_0_getAuthorSale
  */
 class EnvatoClient
 {
     /**
-     * @return array{buyer: ?string, license: ?string, item_id: int, sold_at: ?string, supported_until: ?string}|null null = not a sale of ours
+     * @return array{buyer: ?string, license: ?string, item_id: int, sold_at: ?string, supported_until: ?string}|null null = not a sale of the author's
      *
      * @throws ApiError envato_unavailable when Envato cannot answer right now
      */
@@ -29,7 +29,7 @@ class EnvatoClient
             $response = Http::withToken($token)
                 ->acceptJson()
                 ->timeout(15)
-                ->withUserAgent('RankPilot license server')
+                ->withUserAgent('License server')
                 ->get('https://api.envato.com/v3/market/author/sale', ['code' => strtolower(trim($code))]);
         } catch (ConnectionException) {
             throw new ApiError('envato_unavailable', 503, 'Envato could not be reached.');
@@ -47,8 +47,8 @@ class EnvatoClient
         }
 
         $itemId = (int) $response->json('item.id');
-        if ($itemId === 0 || $itemId !== (int) config('license.envato_item_id')) {
-            return null; // a real sale, but of another item
+        if ($itemId === 0) {
+            return null;
         }
 
         return [

@@ -2,12 +2,14 @@
 
 use App\Models\Activation;
 use App\Models\License;
+use App\Models\Product;
 use App\Models\Release;
 use Illuminate\Http\Client\Request;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 
 const CODE = '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f';
@@ -17,6 +19,7 @@ beforeEach(function () {
     Http::preventStrayRequests();
     Storage::fake('local');
     config(['license.public_key' => base_path('tests/Fixtures/test-signing.pub')]);
+    $this->product = Product::create(['slug' => 'rankpilot-ai', 'name' => 'RankPilot AI', 'envato_item_id' => ITEM]);
 
     // Envato's answer for the sale lookup; a test can replace it.
     $this->envato = fn () => Http::response([
@@ -128,11 +131,11 @@ it('lets support release a code from the command line', function () {
 
 // ---- Releases ---------------------------------------------------------------
 
-function signedZip(string $version, string $content = 'zip-bytes'): string
+function signedZip(string $version, string $content = 'zip-bytes', string $slug = 'rankpilot-ai'): string
 {
-    $zip = sys_get_temp_dir().'/rankpilot-ai-'.$version.'-'.bin2hex(random_bytes(3)).'.zip';
+    $zip = sys_get_temp_dir().'/'.$slug.'-'.$version.'-'.bin2hex(random_bytes(3)).'.zip';
     file_put_contents($zip, $content);
-    openssl_sign("rankpilot-ai\n{$version}\n".hash('sha256', $content), $sig, (string) file_get_contents(base_path('tests/Fixtures/test-signing.key')), OPENSSL_ALGO_SHA256);
+    openssl_sign("{$slug}\n{$version}\n".hash('sha256', $content), $sig, (string) file_get_contents(base_path('tests/Fixtures/test-signing.key')), OPENSSL_ALGO_SHA256);
     file_put_contents($zip.'.sig', base64_encode($sig));
 
     return $zip;
@@ -165,4 +168,102 @@ it('offers the newest published release with a short-lived download link', funct
     // A released activation cannot use an old link.
     $this->postJson('/api/v1/licenses/deactivate', creds($token))->assertOk();
     $this->get($path)->assertForbidden();
+});
+
+// ---- Products ----------------------------------------------------------------
+
+it('lets an install finish while its product is not on sale yet, without asking Envato', function () {
+    $this->product->update(['envato_item_id' => null]);
+
+    activate($this, 'reviewer-site.com')->assertStatus(503)->assertJson(['error' => 'not_launched']);
+
+    expect(License::count())->toBe(0)->and(Activation::count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('checks codes per product: a code only works for the item it was bought for', function () {
+    $this->withoutMiddleware(ThrottleRequests::class);
+    Product::create(['slug' => 'seo-plugin', 'name' => 'SEO Plugin', 'envato_item_id' => 777]);
+    $other = fn (string $path, array $body) => $this->postJson('/api/v1/'.$path, [...$body, 'product' => 'seo-plugin']);
+
+    // A RankPilot sale cannot activate the other product, before or after it is known here.
+    $other('licenses/activate', ['purchase_code' => CODE, 'domain' => 'my-blog.com'])->assertStatus(422)->assertJson(['error' => 'invalid_code']);
+    expect(License::count())->toBe(0);
+
+    $token = activate($this, 'my-blog.com')->assertOk()->json('token');
+    expect(License::sole()->product_id)->toBe($this->product->id);
+    $other('licenses/activate', ['purchase_code' => CODE, 'domain' => 'my-blog.com'])->assertStatus(422)->assertJson(['error' => 'invalid_code']);
+    $other('licenses/check', creds($token))->assertStatus(422)->assertJson(['error' => 'invalid_code']);
+    $other('updates/latest', creds($token))->assertStatus(422);
+    expect(License::sole()->revoked_at)->toBeNull();
+
+    // Naming the product explicitly works the same as the default.
+    $this->postJson('/api/v1/licenses/check', creds($token, extra: ['product' => 'rankpilot-ai']))->assertOk();
+
+    // A sale of the other item activates the other product.
+    $this->envato = fn () => Http::response(['item' => ['id' => 777], 'buyer' => 'lee', 'license' => 'Regular License']);
+    $other('licenses/activate', ['purchase_code' => 'ffffffff-1a2b-1a2b-1a2b-1a2b3c4d5e6f', 'domain' => 'shop.com'])->assertOk();
+    expect(License::where('code_hint', '5e6f')->pluck('product_id')->sort()->values()->all())->toBe([$this->product->id, Product::where('slug', 'seo-plugin')->value('id')]);
+});
+
+it('refuses an unknown product', function () {
+    $this->postJson('/api/v1/licenses/activate', ['purchase_code' => CODE, 'domain' => 'my-blog.com', 'product' => 'nope'])
+        ->assertStatus(422)->assertJson(['error' => 'unknown_product']);
+    Http::assertNothingSent();
+});
+
+it('keeps releases apart per product: own versions, own signature, own downloads', function () {
+    $other = Product::create(['slug' => 'seo-plugin', 'name' => 'SEO Plugin', 'envato_item_id' => 777]);
+    $token = activate($this, 'my-blog.com')->json('token');
+
+    // The same version number can exist for both products.
+    expect(Artisan::call('release:add', ['zip' => signedZip('1.0.4', 'rp104'), '--ver' => '1.0.4']))->toBe(0)
+        ->and(Artisan::call('release:add', ['zip' => signedZip('2.0.0', 'seo200', 'seo-plugin'), '--ver' => '2.0.0', '--product' => 'seo-plugin']))->toBe(0)
+        ->and(Artisan::call('release:add', ['zip' => signedZip('1.0.4', 'seo104', 'seo-plugin'), '--ver' => '1.0.4', '--product' => 'seo-plugin']))->toBe(0);
+    // A package signed for one product is refused for another.
+    expect(Artisan::call('release:add', ['zip' => signedZip('3.0.0', 'x', 'rankpilot-ai'), '--ver' => '3.0.0', '--product' => 'seo-plugin']))->toBe(1)
+        ->and(Release::count())->toBe(3);
+
+    // RankPilot installs only see RankPilot releases.
+    expect($this->postJson('/api/v1/updates/latest', creds($token))->json('update.version'))->toBe('1.0.4');
+    expect(Storage::disk('local')->exists('releases/seo-plugin-2.0.0.zip'))->toBeTrue();
+
+    // A signed link for another product's release is refused.
+    $foreign = URL::temporarySignedRoute('updates.download', now()->addMinutes(5), [
+        'release' => Release::where('product_id', $other->id)->where('version', '2.0.0')->value('id'),
+        'activation' => Activation::sole()->id,
+    ]);
+    $this->get(parse_url($foreign, PHP_URL_PATH).'?'.parse_url($foreign, PHP_URL_QUERY))->assertForbidden();
+});
+
+it('signs products with their own key when they have one', function () {
+    Product::create(['slug' => 'seo-plugin', 'name' => 'SEO Plugin', 'envato_item_id' => 777]);
+    $key = (string) file_get_contents(base_path('tests/Fixtures/other-signing.key'));
+    Artisan::call('product:save', ['slug' => 'seo-plugin', 'name' => 'SEO Plugin', '--public-key' => base_path('tests/Fixtures/other-signing.pub')]);
+
+    // The default key no longer works for it; its own key does.
+    expect(Artisan::call('release:add', ['zip' => signedZip('2.0.0', 'a', 'seo-plugin'), '--product' => 'seo-plugin']))->toBe(1);
+    $zip = sys_get_temp_dir().'/seo-plugin-2.0.0-'.bin2hex(random_bytes(3)).'.zip';
+    file_put_contents($zip, 'b');
+    openssl_sign("seo-plugin\n2.0.0\n".hash('sha256', 'b'), $sig, $key, OPENSSL_ALGO_SHA256);
+    file_put_contents($zip.'.sig', base64_encode($sig));
+    expect(Artisan::call('release:add', ['zip' => $zip, '--product' => 'seo-plugin']))->toBe(0);
+});
+
+it('adds and changes products from the command line', function () {
+    expect(Artisan::call('product:save', ['slug' => 'SEO-Plugin', 'name' => 'SEO Plugin']))->toBe(0);
+    $product = Product::where('slug', 'seo-plugin')->sole();
+    expect($product->isPreLaunch())->toBeTrue();
+
+    expect(Artisan::call('product:save', ['slug' => 'seo-plugin', 'name' => 'SEO Plugin Pro', '--item' => '777']))->toBe(0)
+        ->and($product->fresh()->only('name', 'envato_item_id'))->toBe(['name' => 'SEO Plugin Pro', 'envato_item_id' => 777]);
+
+    // An item id belongs to one product; bad input changes nothing.
+    expect(Artisan::call('product:save', ['slug' => 'rankpilot-ai', 'name' => 'RankPilot AI', '--item' => '777']))->toBe(1)
+        ->and(Artisan::call('product:save', ['slug' => 'bad slug!', 'name' => 'X']))->toBe(1)
+        ->and(Artisan::call('product:save', ['slug' => 'seo-plugin', 'name' => 'SEO Plugin', '--item' => 'abc']))->toBe(1)
+        ->and($this->product->fresh()->envato_item_id)->toBe(ITEM);
+
+    expect(Artisan::call('product:save', ['slug' => 'seo-plugin', 'name' => 'SEO Plugin', '--pre-launch' => true]))->toBe(0)
+        ->and($product->fresh()->isPreLaunch())->toBeTrue();
 });

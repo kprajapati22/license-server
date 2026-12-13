@@ -5,7 +5,8 @@ use App\Http\Controllers\Api\UpdateController;
 use Illuminate\Support\Facades\Route;
 
 /*
-| Called by RankPilot AI installs (App\Services\License\LicenseClient).
+| Called by installs of the author's products (RankPilot AI:
+| App\Services\License\LicenseClient). Each request names its product.
 | Throttled per IP so purchase codes cannot be guessed.
 */
 Route::prefix('v1')->middleware('throttle:30,1')->group(function () {

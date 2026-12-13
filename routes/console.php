@@ -1,26 +1,82 @@
 <?php
 
 use App\Models\License;
+use App\Models\Product;
 use App\Models\Release;
 use App\Services\LicenseManager;
 use Illuminate\Support\Facades\Artisan;
 
 /*
 | Author support commands (run on the license server):
+|   php artisan product:save rankpilot-ai "RankPilot AI" --item=12345678   add a product or change it
+|   php artisan product:list                  products, their item ids and counts
 |   php artisan license:find 5e6f            licenses whose code ends in 5e6f, with their domains
 |   php artisan license:release <code>        free a code so the buyer can use it on a new domain
 |   php artisan license:revoke <code>         stop a license (refund, abuse); --undo to restore
-|   php artisan release:list                  uploaded releases
-|   php artisan release:publish 1.0.4         offer a draft release to installs
+|   php artisan release:list [--product=]     uploaded releases
+|   php artisan release:publish 1.0.4 [--product=]   offer a draft release to installs
 */
 
+Artisan::command('product:save {slug : Short name installs send, e.g. rankpilot-ai} {name : Display name}
+    {--item= : Envato item id (the number in the item URL); leave out while the item is not on sale yet}
+    {--pre-launch : Remove the item id again}
+    {--public-key= : PEM file with this product\'s release signing key (default: resources/release-signing.pub)}', function (string $slug, string $name) {
+    $slug = strtolower(trim($slug));
+    if (! preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $slug) || strlen($slug) > 60) {
+        $this->error('The slug may only contain a-z, 0-9 and dashes, e.g. rankpilot-ai.');
+
+        return 1;
+    }
+
+    $product = Product::firstOrNew(['slug' => $slug]);
+    $product->name = mb_substr($name, 0, 100);
+
+    if ($this->option('pre-launch')) {
+        $product->envato_item_id = null;
+    } elseif ($this->option('item') !== null) {
+        if (! ctype_digit((string) $this->option('item')) || (int) $this->option('item') === 0) {
+            $this->error('--item must be the number from the CodeCanyon item URL.');
+
+            return 1;
+        }
+        $taken = Product::where('envato_item_id', (int) $this->option('item'))->where('slug', '!=', $slug)->value('slug');
+        if ($taken !== null) {
+            $this->error("Item {$this->option('item')} already belongs to {$taken}.");
+
+            return 1;
+        }
+        $product->envato_item_id = (int) $this->option('item');
+    }
+
+    if ($this->option('public-key') !== null) {
+        $pem = is_file((string) $this->option('public-key')) ? (string) file_get_contents((string) $this->option('public-key')) : '';
+        if (openssl_pkey_get_public($pem) === false) {
+            $this->error('That file is not a PEM public key.');
+
+            return 1;
+        }
+        $product->public_key = $pem;
+    }
+
+    $product->save();
+    $this->info("{$product->name} ({$product->slug}) saved: ".($product->isPreLaunch()
+        ? 'pre-launch, purchase codes are not checked yet (installs stay "unverified").'
+        : "Envato item {$product->envato_item_id}, purchase codes are checked."));
+})->purpose('Add a product, or change its name, Envato item id or signing key');
+
+Artisan::command('product:list', function () {
+    $this->table(['Slug', 'Name', 'Envato item', 'Signing key', 'Licenses', 'Releases'], Product::withCount(['licenses', 'releases'])->orderBy('slug')->get()->map(fn (Product $p) => [
+        $p->slug, $p->name, $p->envato_item_id ?? 'pre-launch', $p->public_key ? 'own' : 'default', $p->licenses_count, $p->releases_count,
+    ]));
+})->purpose('List products');
+
 Artisan::command('license:find {hint : Last 4 characters of the purchase code, or a buyer name}', function (string $hint) {
-    $licenses = License::with('activations')
+    $licenses = License::with(['activations', 'product'])
         ->where('code_hint', strtolower($hint))->orWhere('buyer', 'like', '%'.$hint.'%')
         ->limit(20)->get();
 
-    $this->table(['ID', 'Code', 'Buyer', 'Type', 'Support until', 'Revoked', 'Domains (active)'], $licenses->map(fn (License $l) => [
-        $l->id, '…'.$l->code_hint, $l->buyer, $l->license_type, $l->supported_until?->toDateString(), $l->revoked_at?->toDateString() ?? '-',
+    $this->table(['ID', 'Product', 'Code', 'Buyer', 'Type', 'Support until', 'Revoked', 'Domains (active)'], $licenses->map(fn (License $l) => [
+        $l->id, $l->product?->slug ?? '-', '…'.$l->code_hint, $l->buyer, $l->license_type, $l->supported_until?->toDateString(), $l->revoked_at?->toDateString() ?? '-',
         $l->activations->whereNull('deactivated_at')->map(fn ($a) => $a->domain.($a->is_local ? ' (local)' : ''))->implode(', ') ?: '-',
     ]));
 })->purpose('Find licenses by code ending or buyer');
@@ -46,14 +102,18 @@ Artisan::command('license:revoke {code : Full purchase code} {--undo}', function
     $this->info($this->option('undo') ? 'License restored.' : 'License revoked: checks and updates are refused.');
 })->purpose('Revoke (or restore) a license');
 
-Artisan::command('release:list', function () {
-    $this->table(['Version', 'Size', 'Min PHP', 'Published', 'SHA-256'], Release::orderByDesc('id')->get()->map(fn (Release $r) => [
-        $r->version, number_format($r->size / 1048576, 1).' MB', $r->min_php, $r->published_at?->toDateTimeString() ?? 'draft', substr($r->sha256, 0, 12).'…',
+Artisan::command('release:list {--product= : Only this product slug}', function () {
+    $releases = Release::with('product')
+        ->when($this->option('product'), fn ($q, $slug) => $q->whereHas('product', fn ($p) => $p->where('slug', strtolower($slug))))
+        ->orderByDesc('id')->get();
+    $this->table(['Product', 'Version', 'Size', 'Min PHP', 'Published', 'SHA-256'], $releases->map(fn (Release $r) => [
+        $r->product?->slug ?? '-', $r->version, number_format($r->size / 1048576, 1).' MB', $r->min_php, $r->published_at?->toDateTimeString() ?? 'draft', substr($r->sha256, 0, 12).'…',
     ]));
 })->purpose('List uploaded releases');
 
-Artisan::command('release:publish {version} {--unpublish}', function (string $version) {
-    $release = Release::where('version', $version)->first();
+Artisan::command('release:publish {version} {--product= : Product slug (default: the default product)} {--unpublish}', function (string $version) {
+    $slug = strtolower((string) ($this->option('product') ?: config('license.default_product')));
+    $release = Release::where('version', $version)->whereHas('product', fn ($q) => $q->where('slug', $slug))->first();
     if ($release === null) {
         $this->error('No such release.');
 
