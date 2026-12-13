@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use Illuminate\Http\Middleware\TrustProxies;
+use Illuminate\Http\Request;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +21,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Behind Cloudflare: take the visitor's IP from X-Forwarded-For, but
+        // only from Cloudflare's addresses (config/license.php).
+        TrustProxies::at(config('license.trusted_proxies'));
+        TrustProxies::withHeaders(Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO);
     }
 }

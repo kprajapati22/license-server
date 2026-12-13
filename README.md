@@ -148,3 +148,12 @@ Activation tokens are stored hashed.
 ```
 php vendor/bin/pest
 ```
+
+## Behind Cloudflare
+
+The site runs behind Cloudflare, so the server sees Cloudflare's addresses. The app
+believes `X-Forwarded-For` only from Cloudflare's IP ranges (`license.trusted_proxies`),
+so the per-IP rate limits and the admin login lockout count real visitors. Requests
+sent straight to the server's IP keep their own address. If the site moves off
+Cloudflare, set `TRUSTED_PROXIES` in `.env` (comma-separated IPs/CIDRs) to the new proxy.
+Cloudflare's list changes rarely; check https://www.cloudflare.com/ips/ once a year.
