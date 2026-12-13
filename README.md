@@ -157,3 +157,20 @@ so the per-IP rate limits and the admin login lockout count real visitors. Reque
 sent straight to the server's IP keep their own address. If the site moves off
 Cloudflare, set `TRUSTED_PROXIES` in `.env` (comma-separated IPs/CIDRs) to the new proxy.
 Cloudflare's list changes rarely; check https://www.cloudflare.com/ips/ once a year.
+
+## Admin security, action log and alerts
+
+- **Two-factor sign-in:** Account (click your email at the top right) › Set up two-factor sign-in.
+  Scan the QR code with an authenticator app and confirm with a code; save the 8 recovery codes
+  (each signs in once). Turning it off or making new recovery codes needs the password.
+  Lost phone and codes: `php artisan admin:2fa-reset you@example.com` on the server.
+- **Activity:** every sign-in (and failed one), license, product and release change, from the panel,
+  server commands and the upload API, with who, when and from which IP. Purchase codes, tokens and
+  secrets are never recorded; licenses show as `…abcd (buyer)`.
+- **Error emails:** set `ALERT_EMAIL` and the `MAIL_*` settings in `.env`; every error the server logs
+  is emailed (the same error at most once per `ALERT_MINUTES`, default 60). Only the message, the
+  error's class and place and the request path are sent, never log context or request data.
+  Test: `php artisan alert:test`.
+- **Uptime:** `GET /up` answers 200 only when PHP, the database and `storage/app` work. Point an
+  outside monitor (UptimeRobot, Better Stack) at `https://<license host>/up`.
+

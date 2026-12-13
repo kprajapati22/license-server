@@ -55,13 +55,19 @@
             <a href="{{ route('admin.licenses.index') }}" @class(['on' => request()->routeIs('admin.licenses.*')])>Licenses</a>
             <a href="{{ route('admin.products.index') }}" @class(['on' => request()->routeIs('admin.products.*')])>Products</a>
             <a href="{{ route('admin.releases.index') }}" @class(['on' => request()->routeIs('admin.releases.*')])>Releases</a>
+            <a href="{{ route('admin.activity') }}" @class(['on' => request()->routeIs('admin.activity')])>Activity</a>
         </nav>
-        <span class="muted small">{{ auth()->user()->email }}</span>
+        <a href="{{ route('admin.account') }}" class="muted small">{{ auth()->user()->email }}</a>
         <form method="post" action="{{ route('admin.logout') }}" class="inline">@csrf<button class="btn sm">Sign out</button></form>
     </div>
 </header>
 @endauth
 <main>
+    @auth
+        @if (! auth()->user()->hasTwoFactor() && ! request()->routeIs('admin.account'))
+            <div class="errors" style="background:var(--warn-bg);color:var(--warn)">Two-factor sign-in is off: a stolen password alone opens this panel. <a href="{{ route('admin.account') }}">Turn it on</a>.</div>
+        @endif
+    @endauth
     @if (session('status'))<div class="flash">{{ session('status') }}</div>@endif
     @if ($errors->any())<div class="errors">@foreach ($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
     @yield('content')

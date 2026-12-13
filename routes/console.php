@@ -4,6 +4,8 @@ use App\Models\License;
 use App\Models\Product;
 use App\Models\Release;
 use App\Models\User;
+use App\Services\AuditLog;
+use App\Services\ErrorAlerter;
 use App\Services\LicenseManager;
 use Illuminate\Support\Facades\Artisan;
 
@@ -17,6 +19,8 @@ use Illuminate\Support\Facades\Artisan;
 |   php artisan release:list [--product=]     uploaded releases
 |   php artisan release:publish 1.0.4 [--product=]   offer a draft release to installs
 |   php artisan admin:create you@example.com  add a web panel admin (/admin), or set a new password
+|   php artisan admin:2fa-reset you@example.com   turn off two-factor sign-in (lost phone and recovery codes)
+|   php artisan alert:test                    send a test error email to ALERT_EMAIL
 */
 
 Artisan::command('product:save {slug : Short name installs send, e.g. rankpilot-ai} {name : Display name}
@@ -60,7 +64,13 @@ Artisan::command('product:save {slug : Short name installs send, e.g. rankpilot-
         $product->public_key = $pem;
     }
 
+    $isNew = ! $product->exists;
     $product->save();
+    if ($isNew || $product->wasChanged()) {
+        app(AuditLog::class)->record($isNew ? 'product.created' : 'product.updated', "{$product->name} ({$product->slug})", $isNew
+            ? ['envato_item_id' => $product->envato_item_id, 'own_public_key' => $product->public_key !== null]
+            : AuditLog::changes($product));
+    }
     $this->info("{$product->name} ({$product->slug}) saved: ".($product->isPreLaunch()
         ? 'pre-launch, purchase codes are not checked yet (installs stay "unverified").'
         : "Envato item {$product->envato_item_id}, purchase codes are checked."));
@@ -90,7 +100,9 @@ Artisan::command('license:release {code : Full purchase code} {domain? : Only th
 
         return 1;
     }
-    $this->info($manager->release($license, $domain).' activation(s) released.');
+    $count = $manager->release($license, $domain);
+    app(AuditLog::class)->record('license.domain_released', AuditLog::licenseLabel($license), ['domain' => $domain ?? 'all', 'count' => $count]);
+    $this->info($count.' activation(s) released.');
 })->purpose('Free a purchase code so it can be activated on another domain');
 
 Artisan::command('license:revoke {code : Full purchase code} {--undo}', function (string $code) {
@@ -101,6 +113,7 @@ Artisan::command('license:revoke {code : Full purchase code} {--undo}', function
         return 1;
     }
     $license->forceFill(['revoked_at' => $this->option('undo') ? null : now()])->save();
+    app(AuditLog::class)->record($this->option('undo') ? 'license.restored' : 'license.revoked', AuditLog::licenseLabel($license));
     $this->info($this->option('undo') ? 'License restored.' : 'License revoked: checks and updates are refused.');
 })->purpose('Revoke (or restore) a license');
 
@@ -122,6 +135,7 @@ Artisan::command('release:publish {version} {--product= : Product slug (default:
         return 1;
     }
     $release->forceFill(['published_at' => $this->option('unpublish') ? null : now()])->save();
+    app(AuditLog::class)->record($this->option('unpublish') ? 'release.unpublished' : 'release.published', "{$release->product?->name} {$release->version}");
     $this->info($this->option('unpublish') ? "{$version} is no longer offered." : "{$version} is now offered to installs.");
 })->purpose('Offer (or withdraw) a release');
 
@@ -149,5 +163,29 @@ Artisan::command('admin:create {email} {--name= : Display name (default: the par
     $user->name = $this->option('name') ?: ($user->name ?: strstr($email, '@', true));
     $user->password = $password;
     $user->save();
+    app(AuditLog::class)->record($isNew ? 'admin.created' : 'admin.password_set', $user->email);
     $this->info($isNew ? "Admin {$user->email} created: sign in at ".url('/admin') : "New password set for {$user->email}.");
 })->purpose('Add a web panel admin, or set a new password for one');
+
+Artisan::command('admin:2fa-reset {email}', function (string $email) {
+    $user = User::where('email', strtolower($email))->first();
+    if ($user === null) {
+        $this->error('No admin with that email.');
+
+        return 1;
+    }
+    $user->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
+    app(AuditLog::class)->record('2fa.reset', $user->email);
+    $this->info("Two-factor sign-in turned off for {$user->email}. Sign in with the password and set it up again (Account).");
+})->purpose('Turn off two-factor sign-in for an admin who lost their phone and recovery codes');
+
+Artisan::command('alert:test', function () {
+    $to = (string) config('license.alert_email');
+    if ($to === '') {
+        $this->error('ALERT_EMAIL is not set in .env.');
+
+        return 1;
+    }
+    app(ErrorAlerter::class)->send($to, 'test', 'Test alert from php artisan alert:test. Error emails work.');
+    $this->info("Test email sent to {$to}. Check the inbox (and spam).");
+})->purpose('Send a test error email to ALERT_EMAIL');

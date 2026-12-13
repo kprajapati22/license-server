@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Activation;
 use App\Models\License;
 use App\Models\Product;
+use App\Services\AuditLog;
 use App\Services\LicenseManager;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -61,6 +62,7 @@ class LicenseController extends Controller
     {
         abort_unless($activation->license_id === $license->id, 404);
         $manager->release($license, $activation->domain);
+        app(AuditLog::class)->record('license.domain_released', AuditLog::licenseLabel($license), ['domain' => $activation->domain]);
 
         return back()->with('status', "{$activation->domain} released: the code can be activated on another domain.");
     }
@@ -68,6 +70,7 @@ class LicenseController extends Controller
     public function revoke(License $license): RedirectResponse
     {
         $license->forceFill(['revoked_at' => now()])->save();
+        app(AuditLog::class)->record('license.revoked', AuditLog::licenseLabel($license));
 
         return back()->with('status', 'License revoked: checks and updates are refused.');
     }
@@ -75,6 +78,7 @@ class LicenseController extends Controller
     public function restore(License $license): RedirectResponse
     {
         $license->forceFill(['revoked_at' => null])->save();
+        app(AuditLog::class)->record('license.restored', AuditLog::licenseLabel($license));
 
         return back()->with('status', 'License restored.');
     }
@@ -83,6 +87,7 @@ class LicenseController extends Controller
     {
         $data = $request->validate(['note' => ['nullable', 'string', 'max:255']]);
         $license->forceFill(['note' => $data['note'] ?? null])->save();
+        app(AuditLog::class)->record('license.note', AuditLog::licenseLabel($license), ['note' => $data['note'] ?? null]);
 
         return back()->with('status', 'Note saved.');
     }

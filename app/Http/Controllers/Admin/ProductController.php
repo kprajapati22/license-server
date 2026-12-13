@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Product;
+use App\Services\AuditLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -28,6 +29,7 @@ class ProductController extends Controller
     {
         $data = $this->validated($request, null);
         $product = Product::create($data);
+        app(AuditLog::class)->record('product.created', "{$product->name} ({$product->slug})", ['envato_item_id' => $product->envato_item_id, 'own_public_key' => $product->public_key !== null]);
 
         return redirect()->route('admin.products.index')->with('status', "{$product->name} added".($product->isPreLaunch() ? ' (pre-launch).' : '.'));
     }
@@ -41,6 +43,9 @@ class ProductController extends Controller
     {
         $data = $this->validated($request, $product);
         $product->update($data);
+        if ($product->wasChanged()) {
+            app(AuditLog::class)->record('product.updated', "{$product->name} ({$product->slug})", AuditLog::changes($product));
+        }
 
         return redirect()->route('admin.products.index')->with('status', "{$product->name} saved: ".($product->isPreLaunch()
             ? 'pre-launch, purchase codes are not checked yet.'

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Models\Release;
+use App\Services\AuditLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -32,6 +33,7 @@ class ReleaseController extends Controller
     public function publish(Release $release): RedirectResponse
     {
         $release->forceFill(['published_at' => now()])->save();
+        app(AuditLog::class)->record('release.published', "{$release->product->name} {$release->version}");
 
         return back()->with('status', "{$release->product->name} {$release->version} is now offered to installs.");
     }
@@ -39,6 +41,7 @@ class ReleaseController extends Controller
     public function unpublish(Release $release): RedirectResponse
     {
         $release->forceFill(['published_at' => null])->save();
+        app(AuditLog::class)->record('release.unpublished', "{$release->product->name} {$release->version}");
 
         return back()->with('status', "{$release->product->name} {$release->version} is no longer offered.");
     }

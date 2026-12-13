@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Services\ApiError;
+use App\Services\AuditLog;
 use App\Services\ReleaseStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,6 +45,10 @@ class ReleaseUploadController extends Controller
             draft: true,
             replacePublished: false,
         );
+
+        app(AuditLog::class)->record('release.uploaded', "{$product->name} {$release->version}", [
+            'size' => $release->size, 'sha256' => $release->sha256, 'status' => 'draft',
+        ], 'Release upload API');
 
         return response()->json([
             'product' => $product->slug,

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Product;
 use App\Services\ApiError;
+use App\Services\AuditLog;
 use App\Services\ReleaseStore;
 use Illuminate\Console\Command;
 
@@ -65,6 +66,7 @@ class AddRelease extends Command
             return self::FAILURE;
         }
 
+        app(AuditLog::class)->record('release.uploaded', "{$product->name} {$version}", ['status' => $this->option('draft') ? 'draft' : 'published']);
         $this->info("{$product->name} {$version} stored".($this->option('draft') ? ' as a draft.' : ' and offered to installs.'));
 
         return self::SUCCESS;

@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Admin\AccountController;
+use App\Http\Controllers\Admin\ActivityController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\LicenseController;
@@ -17,11 +19,21 @@ Route::prefix('admin')->name('admin.')->group(function () {
     Route::middleware('guest')->group(function () {
         Route::get('/login', [AuthController::class, 'show'])->name('login');
         Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:20,1');
+        Route::get('/two-factor', [AuthController::class, 'challenge'])->name('two-factor');
+        Route::post('/two-factor', [AuthController::class, 'verify'])->middleware('throttle:20,1');
     });
 
     Route::middleware('auth')->group(function () {
         Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
         Route::get('/', DashboardController::class)->name('dashboard');
+        Route::get('/activity', ActivityController::class)->name('activity');
+
+        Route::get('/account', [AccountController::class, 'show'])->name('account');
+        Route::post('/account/two-factor', [AccountController::class, 'start'])->name('account.two-factor.start');
+        Route::post('/account/two-factor/confirm', [AccountController::class, 'confirm'])->name('account.two-factor.confirm');
+        Route::post('/account/two-factor/cancel', [AccountController::class, 'cancel'])->name('account.two-factor.cancel');
+        Route::delete('/account/two-factor', [AccountController::class, 'disable'])->name('account.two-factor.disable');
+        Route::post('/account/recovery-codes', [AccountController::class, 'recoveryCodes'])->name('account.recovery-codes');
 
         Route::get('/licenses', [LicenseController::class, 'index'])->name('licenses.index');
         Route::get('/licenses/{license}', [LicenseController::class, 'show'])->name('licenses.show');

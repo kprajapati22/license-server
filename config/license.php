@@ -43,6 +43,14 @@ return [
     'download_minutes' => 30,
 
     /*
+    | Errors the server logs are emailed here (empty: no emails). Needs the
+    | MAIL_* settings in .env. The same error is sent once per alert_minutes.
+    | Test with: php artisan alert:test
+    */
+    'alert_email' => env('ALERT_EMAIL', ''),
+    'alert_minutes' => (int) env('ALERT_MINUTES', 60),
+
+    /*
     | Proxies whose X-Forwarded-For / -Proto headers are believed, so
     | $request->ip() is the visitor and not the proxy (the per-IP rate limits
     | and the admin login lockout depend on it). Default: Cloudflare's ranges
